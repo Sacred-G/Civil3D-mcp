@@ -21,12 +21,12 @@ public static class SightDistanceCommands
     (110, 0.28), (120, 0.28), (130, 0.27),
   ];
 
-  // AASHTO minimum K-values for crest curves by design speed (km/h)
+  // AASHTO design K-values (m/%) for stopping sight distance by design speed (km/h)
   private static readonly (double SpeedKmh, double Kcrest, double Ksag)[] AashtoKValues =
   [
-    (30, 1, 3), (40, 2, 6), (50, 4, 9), (60, 7, 12),
-    (70, 12, 17), (80, 19, 23), (90, 30, 30), (100, 43, 38),
-    (110, 60, 45), (120, 79, 55), (130, 104, 63),
+    (30, 2, 6), (40, 4, 9), (50, 7, 13), (60, 11, 18),
+    (70, 17, 23), (80, 26, 30), (90, 39, 38), (100, 52, 45),
+    (110, 74, 55), (120, 95, 63), (130, 124, 73),
   ];
 
   // ─── calculateSightDistance ──────────────────────────────────────────────────
@@ -105,13 +105,13 @@ public static class SightDistanceCommands
         {
           var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName!);
           var profileId = FindProfileId(alignment, transaction, profileName!);
-          double? kValueAtStation = profileId != ObjectId.Null
-            ? GetKValueAtStation(transaction, profileId, checkStation.Value)
-            : null;
+          var curve = CurveAt(GetVerticalCurves(transaction, profileId, MetresPerDrawingUnit(database)), checkStation.Value);
 
           result["stationChecked"] = checkStation;
-          result["kValueAtStation"] = kValueAtStation.HasValue ? Math.Round(kValueAtStation.Value, 1) : (object?)"N/A";
-          result["kValueCompliant"] = kValueAtStation.HasValue && kValueAtStation.Value >= kcrest;
+          result["kValueAtStation"] = curve != null ? Math.Round(curve.K, 1) : (object?)"N/A";
+          result["curveType"] = curve != null ? (curve.IsSag ? "sag" : "crest") : "N/A";
+          // null: there is no vertical curve at this station, so nothing was checked
+          result["kValueCompliant"] = curve != null ? curve.K >= (curve.IsSag ? ksag : kcrest) - KTolerance : (object?)null;
         }
         catch
         {
@@ -138,7 +138,7 @@ public static class SightDistanceCommands
     var speedKmh = designSpeed;
     var friction = InterpolateFriction(speedKmh);
     var ssdMetres = 0.278 * speedKmh * 2.5 + (speedKmh * speedKmh) / (254.0 * friction);
-    var (kcrestMin, _) = InterpolateKValues(speedKmh);
+    var (kcrestMin, ksagMin) = InterpolateKValues(speedKmh);
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -148,22 +148,41 @@ public static class SightDistanceCommands
       var endSta = stationEnd ?? (startSta + alignmentLength);
 
       var profileId = FindProfileId(alignment, transaction, profileName);
+      if (profileId == ObjectId.Null)
+      {
+        throw new JsonRpcDispatchException(
+          "CIVIL3D.OBJECT_NOT_FOUND",
+          $"Profile '{profileName}' was not found on alignment '{alignmentName}'.");
+      }
+      var curves = GetVerticalCurves(transaction, profileId, MetresPerDrawingUnit(database));
       var violations = new List<Dictionary<string, object?>>();
       var checkedCount = 0;
+      var curveStationCount = 0;
 
-      for (double sta = startSta; sta <= endSta; sta += stationInterval)
+      var stations = new List<double>();
+      for (double sta = startSta; sta <= endSta; sta += stationInterval) stations.Add(sta);
+      // The middle of every curve too: a short curve can lie between two stations
+      stations.AddRange(curves
+        .Where(c => startSta < endSta && c.Start < endSta && c.End > startSta)
+        .Select(c => (Math.Max(c.Start, startSta) + Math.Min(c.End, endSta)) / 2));
+
+      foreach (var sta in stations.Distinct().OrderBy(s => s))
       {
         checkedCount++;
-        var kValue = profileId != ObjectId.Null ? GetKValueAtStation(transaction, profileId, sta) : null;
-        if (kValue.HasValue && kValue.Value < kcrestMin)
+        var curve = CurveAt(curves, sta);
+        if (curve == null) continue;
+        curveStationCount++;
+        var kRequired = curve.IsSag ? ksagMin : kcrestMin;
+        if (curve.K < kRequired - KTolerance)
         {
           violations.Add(new Dictionary<string, object?>
           {
             ["station"] = Math.Round(sta, 2),
-            ["kValue"] = Math.Round(kValue.Value, 1),
-            ["kValueRequired"] = kcrestMin,
-            ["deficiency"] = Math.Round(kcrestMin - kValue.Value, 1),
-            ["severity"] = kValue.Value < kcrestMin * 0.75 ? "FAIL" : "WARN",
+            ["curveType"] = curve.IsSag ? "sag" : "crest",
+            ["kValue"] = Math.Round(curve.K, 1),
+            ["kValueRequired"] = kRequired,
+            ["deficiency"] = Math.Round(kRequired - curve.K, 1),
+            ["severity"] = curve.K < kRequired * 0.75 ? "FAIL" : "WARN",
           });
         }
       }
@@ -175,9 +194,12 @@ public static class SightDistanceCommands
         ["designSpeedKmh"] = speedKmh,
         ["requiredSsdMetres"] = Math.Round(ssdMetres, 1),
         ["minimumKValueCrest"] = kcrestMin,
+        ["minimumKValueSag"] = ksagMin,
         ["stationsChecked"] = checkedCount,
+        ["stationsOnCurves"] = curveStationCount,
         ["violationCount"] = violations.Count,
-        ["compliant"] = violations.Count == 0,
+        // null: no station fell on a vertical curve, so nothing was checked
+        ["compliant"] = curveStationCount > 0 ? violations.Count == 0 : (object?)null,
         ["violations"] = violations,
       };
     });
@@ -216,7 +238,7 @@ public static class SightDistanceCommands
         return (kc1 + t * (kc2 - kc1), ks1 + t * (ks2 - ks1));
       }
     }
-    return (19, 23);
+    return (26, 30);
   }
 
   private static ObjectId FindProfileId(DBObject alignment, Transaction transaction, string profileName)
@@ -235,39 +257,52 @@ public static class SightDistanceCommands
     return ObjectId.Null;
   }
 
-  private static double? GetKValueAtStation(Transaction transaction, ObjectId profileId, double station)
+  private static double MetresPerDrawingUnit(Database database)
   {
-    try
+    return CivilObjectUtils.LinearUnits(database) switch
     {
-      var profile = transaction.GetObject(profileId, OpenMode.ForRead, false, true);
-      var entities = CivilObjectUtils.GetPropertyValue<object>(profile, "Entities");
-      if (entities is not IEnumerable enumerable) return null;
+      "meters" => 1.0,
+      "feet" => 0.3048,
+      _ => throw new JsonRpcDispatchException(
+        "CIVIL3D.INVALID_INPUT",
+        $"Cannot convert drawing units '{database.Insunits}' to metres for the K-value check."),
+    };
+  }
 
-      foreach (var entity in enumerable)
-      {
-        if (entity == null) continue;
-        var startSta = CivilObjectUtils.GetPropertyValue<double?>(entity, "StartStation") ?? 0;
-        var endSta = CivilObjectUtils.GetPropertyValue<double?>(entity, "EndStation") ?? 0;
-        if (station < startSta || station > endSta) continue;
+  private sealed record VerticalCurve(double Start, double End, double K, bool IsSag);
 
-        var entityType = entity.GetType().Name;
-        if (entityType.IndexOf("curve", StringComparison.OrdinalIgnoreCase) < 0) continue;
+  // K is calculated from the length and the grades, so an exact design value can come out a hair below the table
+  private const double KTolerance = 1e-6;
 
-        var kValue = CivilObjectUtils.GetPropertyValue<double?>(entity, "K")
-                  ?? CivilObjectUtils.GetPropertyValue<double?>(entity, "KValue");
-        if (kValue.HasValue && kValue.Value > 0) return kValue.Value;
+  private static VerticalCurve? CurveAt(List<VerticalCurve> curves, double station) =>
+    curves.FirstOrDefault(c => station >= c.Start && station <= c.End);
 
-        // Calculate K from length and grade change
-        var length = CivilObjectUtils.GetPropertyValue<double?>(entity, "Length") ?? 0;
-        var gradeIn = CivilObjectUtils.GetPropertyValue<double?>(entity, "GradeIn")
-                   ?? CivilObjectUtils.GetPropertyValue<double?>(entity, "StartGrade") ?? 0;
-        var gradeOut = CivilObjectUtils.GetPropertyValue<double?>(entity, "GradeOut")
-                    ?? CivilObjectUtils.GetPropertyValue<double?>(entity, "EndGrade") ?? 0;
-        var a = Math.Abs(gradeOut - gradeIn);
-        if (a > 0.001 && length > 0) return length / a;
-      }
-      return null;
+  /// <summary>The vertical curves of a profile with K in m/%.</summary>
+  private static List<VerticalCurve> GetVerticalCurves(Transaction transaction, ObjectId profileId, double metresPerUnit)
+  {
+    var curves = new List<VerticalCurve>();
+    var profile = transaction.GetObject(profileId, OpenMode.ForRead, false, true);
+    if (CivilObjectUtils.GetPropertyValue<object>(profile, "Entities") is not IEnumerable entities) return curves;
+
+    foreach (var entity in entities)
+    {
+      // ProfileParabolaSymmetric, ProfileParabolaAsymmetric or ProfileCircular; the rest are tangents
+      var entityType = entity?.GetType().Name ?? string.Empty;
+      if (!entityType.Contains("Parabola", StringComparison.OrdinalIgnoreCase)
+        && !entityType.Contains("Circular", StringComparison.OrdinalIgnoreCase)) continue;
+
+      var start = CivilObjectUtils.GetPropertyValue<double?>(entity, "StartStation") ?? 0;
+      var end = CivilObjectUtils.GetPropertyValue<double?>(entity, "EndStation") ?? 0;
+      var length = CivilObjectUtils.GetPropertyValue<double?>(entity, "Length") ?? 0;
+      var gradeIn = CivilObjectUtils.GetPropertyValue<double?>(entity, "GradeIn")
+        ?? CivilObjectUtils.GetPropertyValue<double?>(entity, "StartGrade") ?? 0;
+      var gradeOut = CivilObjectUtils.GetPropertyValue<double?>(entity, "GradeOut")
+        ?? CivilObjectUtils.GetPropertyValue<double?>(entity, "EndGrade") ?? 0;
+
+      // K = L / A with A in percent; Civil 3D gives grades as ratios (0.03 = 3 %)
+      var a = Math.Abs(gradeOut - gradeIn) * 100.0;
+      if (a > 0 && length > 0) curves.Add(new VerticalCurve(start, end, length * metresPerUnit / a, gradeOut > gradeIn));
     }
-    catch { return null; }
+    return curves;
   }
 }

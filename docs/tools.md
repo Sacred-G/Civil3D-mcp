@@ -1894,7 +1894,7 @@ Calculates AASHTO sight distance for design speed.
 | Parameter  | Type     | Required | Description      |
 | ---------- | -------- | -------- | ---------------- |
 | action     | `"calculate"` | yes      | —               |
-| designSpeed| number   | yes      | Design speed (mph)|
+| designSpeed| number   | yes      | Design speed (km/h; mph with `speedUnits: "mph"`)|
 | type       | `"stopping"`or `"passing"`or `"decision"` | yes | Sight distance type |
 
 #### `check_compliance`
@@ -1905,7 +1905,8 @@ Checks stopping sight distance compliance along an alignment.
 | ------------- | --------------------- | -------- | --------------------- |
 | action        | `"check_compliance"` | yes      | —                    |
 | alignmentName | string                | yes      | Alignment name        |
-| designSpeed   | number                | yes      | Design speed (mph)    |
+| profileName   | string                | yes      | Profile name          |
+| designSpeed   | number                | yes      | Design speed (km/h)   |
 
 ---
 
