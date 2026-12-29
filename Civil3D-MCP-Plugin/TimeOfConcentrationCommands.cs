@@ -136,7 +136,7 @@ public static class TimeOfConcentrationCommands
   /// TR-55 Sheet Flow: Tt = 0.007 * (n*L)^0.8 / (P2^0.5 * S^0.4)
   /// n = Manning's roughness, L = flow length (ft, max 300),
   /// P2 = 2-year 24-hour rainfall (in), S = slope (ft/ft)
-  /// Result in minutes.
+  /// The equation gives hours; the result is converted to minutes.
   /// </summary>
   private static Dictionary<string, object?> CalculateTr55Sheet(JsonObject? parameters)
   {
@@ -151,7 +151,7 @@ public static class TimeOfConcentrationCommands
     if (P2 <= 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "rainfall2yr24hr_in must be positive.");
     if (S <= 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "slope_ftPerFt must be positive.");
 
-    var Tt = 0.007 * Math.Pow(n * L, 0.8) / (Math.Pow(P2, 0.5) * Math.Pow(S, 0.4));
+    var Tt = 60.0 * 0.007 * Math.Pow(n * L, 0.8) / (Math.Pow(P2, 0.5) * Math.Pow(S, 0.4));
 
     return new Dictionary<string, object?>
     {
@@ -268,7 +268,7 @@ public static class TimeOfConcentrationCommands
   /// NRCS Lag Equation: Lag = L^0.8 * (S_retention + 1)^0.7 / (1900 * Y^0.5)
   /// S_retention = (1000 / CN) - 10, Y = average watershed slope (%)
   /// Tc = Lag / 0.6
-  /// Result in minutes.
+  /// The equation gives hours; the result is converted to minutes.
   /// </summary>
   private static Dictionary<string, object?> CalculateNrcsLag(JsonObject? parameters)
   {
@@ -281,7 +281,7 @@ public static class TimeOfConcentrationCommands
     if (Y <= 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "slope_percent must be positive.");
 
     var S_retention = (1000.0 / CN) - 10.0;
-    var Lag = Math.Pow(L, 0.8) * Math.Pow(S_retention + 1.0, 0.7) / (1900.0 * Math.Pow(Y, 0.5));
+    var Lag = 60.0 * Math.Pow(L, 0.8) * Math.Pow(S_retention + 1.0, 0.7) / (1900.0 * Math.Pow(Y, 0.5));
     var Tc = Lag / 0.6;
 
     return new Dictionary<string, object?>
