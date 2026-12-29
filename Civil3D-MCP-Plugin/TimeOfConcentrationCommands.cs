@@ -66,7 +66,7 @@ public static class TimeOfConcentrationCommands
         {
           ["name"] = "tr55_sheet",
           ["displayName"] = "TR-55 Sheet Flow",
-          ["description"] = "Tt = 0.007 * (nL)^0.8 / (P2^0.5 * S^0.4). For overland sheet flow ≤ 300 ft.",
+          ["description"] = "Tt [hours] = 0.007 * (nL)^0.8 / (P2^0.5 * S^0.4), returned in minutes. For overland sheet flow ≤ 300 ft.",
           ["requiredParameters"] = new List<string> { "manningsN", "flowLength_ft", "rainfall2yr24hr_in", "slope_ftPerFt" },
         },
         new()
@@ -94,7 +94,7 @@ public static class TimeOfConcentrationCommands
         {
           ["name"] = "nrcs_lag",
           ["displayName"] = "NRCS Lag Method",
-          ["description"] = "Lag = L^0.8 * (S_retention+1)^0.7 / (1900 * Y^0.5). Tc = Lag / 0.6.",
+          ["description"] = "Lag = L^0.8 * (S_retention+1)^0.7 / (1900 * Y^0.5), in hours. Tc = Lag / 0.6, returned in minutes.",
           ["requiredParameters"] = new List<string> { "flowLength_ft", "curveNumber", "slope_percent" },
         },
       },
