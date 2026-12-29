@@ -105,6 +105,7 @@ public static class SightDistanceCommands
         {
           var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName!);
           var profileId = FindProfileId(alignment, transaction, profileName!);
+          if (profileId == ObjectId.Null) throw ProfileNotFound(profileName!, alignmentName!);
           var curve = CurveAt(GetVerticalCurves(transaction, profileId, MetresPerDrawingUnit(database)), checkStation.Value);
 
           result["stationChecked"] = checkStation;
@@ -113,7 +114,7 @@ public static class SightDistanceCommands
           // null: there is no vertical curve at this station, so nothing was checked
           result["kValueCompliant"] = curve != null ? curve.K >= (curve.IsSag ? ksag : kcrest) - KTolerance : (object?)null;
         }
-        catch
+        catch (Exception ex) when (ex is not JsonRpcDispatchException)
         {
           result["stationCheckError"] = "Could not access profile K-values at requested station.";
         }
@@ -148,12 +149,7 @@ public static class SightDistanceCommands
       var endSta = stationEnd ?? (startSta + alignmentLength);
 
       var profileId = FindProfileId(alignment, transaction, profileName);
-      if (profileId == ObjectId.Null)
-      {
-        throw new JsonRpcDispatchException(
-          "CIVIL3D.OBJECT_NOT_FOUND",
-          $"Profile '{profileName}' was not found on alignment '{alignmentName}'.");
-      }
+      if (profileId == ObjectId.Null) throw ProfileNotFound(profileName, alignmentName);
       var curves = GetVerticalCurves(transaction, profileId, MetresPerDrawingUnit(database));
       var violations = new List<Dictionary<string, object?>>();
       var checkedCount = 0;
@@ -256,6 +252,9 @@ public static class SightDistanceCommands
     }
     return ObjectId.Null;
   }
+
+  private static JsonRpcDispatchException ProfileNotFound(string profileName, string alignmentName) =>
+    new("CIVIL3D.OBJECT_NOT_FOUND", $"Profile '{profileName}' was not found on alignment '{alignmentName}'.");
 
   private static double MetresPerDrawingUnit(Database database)
   {
