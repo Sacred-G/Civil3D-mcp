@@ -25,7 +25,6 @@ public static class PipeHydraulicsCommands
       var network = FindPipeNetworkByName(civilDoc, transaction, networkName);
       var pipes = GetPipeData(network, transaction);
       var structures = GetStructureData(network, transaction);
-      var (manningK, _) = UnitConstants(database);
 
       if (pipes.Count == 0)
       {
@@ -50,6 +49,7 @@ public static class PipeHydraulicsCommands
       for (int i = sortedPipes.Count - 1; i >= 0; i--)
       {
         var pipe = sortedPipes[i];
+        var (manningK, _) = UnitConstants(database);
         double diameter = pipe.Diameter;
         double length = pipe.Length;
         double slope = Math.Abs(pipe.Slope) / 100.0; // convert % to decimal
@@ -115,13 +115,13 @@ public static class PipeHydraulicsCommands
       var network = FindPipeNetworkByName(civilDoc, transaction, networkName);
       var pipes = GetPipeData(network, transaction);
       var structures = GetStructureData(network, transaction);
-      var (manningK, gravity) = UnitConstants(database);
 
       var results = new List<Dictionary<string, object?>>();
       var violations = new List<Dictionary<string, object?>>();
 
       foreach (var pipe in pipes)
       {
+        var (manningK, gravity) = UnitConstants(database);
         double diameter = pipe.Diameter;
         double slope = Math.Abs(pipe.Slope) / 100.0;
         double area = Math.PI * diameter * diameter / 4.0;
@@ -250,9 +250,16 @@ public static class PipeHydraulicsCommands
   private sealed record PipeInfo(string Name, double Diameter, double Length, double Slope, double InvertIn, double InvertOut);
   private sealed record StructureInfo(string Name, double RimElevation, double SumpElevation, List<string> ConnectedPipes);
 
-  /// <summary>Manning's unit factor and gravity: 1.49 and 32.2 ft/s² for drawings in feet, 1.0 and 9.81 m/s² otherwise.</summary>
+  /// <summary>Manning's unit factor and gravity: 1.49 and 32.2 ft/s² for drawings in feet, 1.0 and 9.81 m/s² in metres.</summary>
   private static (double ManningK, double Gravity) UnitConstants(Database database) =>
-    CivilObjectUtils.LinearUnits(database) == "feet" ? (1.49, 32.2) : (1.0, 9.81);
+    CivilObjectUtils.LinearUnits(database) switch
+    {
+      "feet" => (1.49, 32.2),
+      "meters" => (1.0, 9.81),
+      _ => throw new JsonRpcDispatchException(
+        "CIVIL3D.INVALID_INPUT",
+        $"Pipe hydraulics needs a drawing in feet or metres; the drawing units are '{database.Insunits}'."),
+    };
 
   private static DBObject FindPipeNetworkByName(object civilDoc, Transaction transaction, string name)
   {
