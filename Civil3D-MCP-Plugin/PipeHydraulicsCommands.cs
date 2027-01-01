@@ -49,7 +49,8 @@ public static class PipeHydraulicsCommands
       for (int i = sortedPipes.Count - 1; i >= 0; i--)
       {
         var pipe = sortedPipes[i];
-        var (manningK, _) = UnitConstants(database);
+        var (manningK, _, feetPerUnit) = UnitConstants(database);
+        double cfsPerUnit = Math.Pow(feetPerUnit, 3);
         double diameter = pipe.Diameter;
         double length = pipe.Length;
         double slope = Math.Abs(pipe.Slope) / 100.0; // convert % to decimal
@@ -59,7 +60,8 @@ public static class PipeHydraulicsCommands
         double qFull = (manningK / manningsN) * area * Math.Pow(hydraulicRadius, 2.0 / 3.0) * Math.Pow(slope, 0.5);
 
         // Head loss in pipe (Manning's based)
-        double headLoss = (manningsN * manningsN * length * (designFlow ?? qFull) * (designFlow ?? qFull))
+        double flow = designFlow / cfsPerUnit ?? qFull;
+        double headLoss = (manningsN * manningsN * length * flow * flow)
                           / (manningK * manningK * Math.Pow(hydraulicRadius, 4.0 / 3.0) * area * area);
         headLoss = Math.Max(0, headLoss);
 
@@ -74,7 +76,7 @@ public static class PipeHydraulicsCommands
           ["diameter"] = Math.Round(diameter, 3),
           ["length"] = Math.Round(length, 2),
           ["slopePct"] = Math.Round(pipe.Slope, 4),
-          ["qFullCfs"] = Math.Round(qFull, 3),
+          ["qFullCfs"] = Math.Round(qFull * cfsPerUnit, 3),
           ["hglDownstream"] = Math.Round(currentHgl, 3),
           ["hglUpstream"] = Math.Round(hglAtUpstream, 3),
           ["headLoss"] = Math.Round(headLoss, 3),
@@ -121,7 +123,7 @@ public static class PipeHydraulicsCommands
 
       foreach (var pipe in pipes)
       {
-        var (manningK, gravity) = UnitConstants(database);
+        var (manningK, gravity, feetPerUnit) = UnitConstants(database);
         double diameter = pipe.Diameter;
         double slope = Math.Abs(pipe.Slope) / 100.0;
         double area = Math.PI * diameter * diameter / 4.0;
@@ -130,15 +132,17 @@ public static class PipeHydraulicsCommands
         double vFull = qFull / area;
         double froudeNumber = area > 0 ? vFull / Math.Sqrt(gravity * hydraulicRadius) : 0;
 
-        double actualFlow = designFlow ?? qFull;
-        double capacityRatio = qFull > 0 ? actualFlow / qFull : 0;
-        double velocity = area > 0 ? actualFlow / area : 0;
+        // Flows in cfs and velocities in ft/s from here on, in metric drawings too
+        double qFullCfs = qFull * Math.Pow(feetPerUnit, 3);
+        double actualFlow = designFlow ?? qFullCfs;
+        double capacityRatio = qFullCfs > 0 ? actualFlow / qFullCfs : 0;
+        double velocity = area > 0 ? actualFlow / (area * feetPerUnit * feetPerUnit) : 0;
 
         var pipeViolations = new List<string>();
         if (pipe.Slope < minSlope) pipeViolations.Add($"slope {pipe.Slope:F3}% < min {minSlope}%");
         if (velocity < minVelocity) pipeViolations.Add($"velocity {velocity:F2} < min {minVelocity} ft/s");
         if (velocity > maxVelocity) pipeViolations.Add($"velocity {velocity:F2} > max {maxVelocity} ft/s");
-        if (capacityRatio > 1.0) pipeViolations.Add($"flow {actualFlow:F2} exceeds capacity {qFull:F2} CFS");
+        if (actualFlow > qFullCfs) pipeViolations.Add($"flow {actualFlow:F2} exceeds capacity {qFullCfs:F2} CFS");
 
         var pipeResult = new Dictionary<string, object?>
         {
@@ -148,7 +152,7 @@ public static class PipeHydraulicsCommands
           ["slopePct"] = Math.Round(pipe.Slope, 4),
           ["invertIn"] = Math.Round(pipe.InvertIn, 3),
           ["invertOut"] = Math.Round(pipe.InvertOut, 3),
-          ["qFullCfs"] = Math.Round(qFull, 3),
+          ["qFullCfs"] = Math.Round(qFullCfs, 3),
           ["designFlowCfs"] = Math.Round(actualFlow, 3),
           ["capacityRatio"] = Math.Round(capacityRatio, 3),
           ["velocityFps"] = Math.Round(velocity, 3),
@@ -250,12 +254,12 @@ public static class PipeHydraulicsCommands
   private sealed record PipeInfo(string Name, double Diameter, double Length, double Slope, double InvertIn, double InvertOut);
   private sealed record StructureInfo(string Name, double RimElevation, double SumpElevation, List<string> ConnectedPipes);
 
-  /// <summary>Manning's unit factor and gravity: 1.49 and 32.2 ft/s² for drawings in feet, 1.0 and 9.81 m/s² in metres.</summary>
-  private static (double ManningK, double Gravity) UnitConstants(Database database) =>
+  /// <summary>Manning's unit factor and gravity: 1.49 and 32.2 ft/s² for drawings in feet, 1.0 and 9.81 m/s² in metres; and feet per drawing unit.</summary>
+  private static (double ManningK, double Gravity, double FeetPerUnit) UnitConstants(Database database) =>
     CivilObjectUtils.LinearUnits(database) switch
     {
-      "feet" => (1.49, 32.2),
-      "meters" => (1.0, 9.81),
+      "feet" => (1.49, 32.2, 1.0),
+      "meters" => (1.0, 9.81, 1 / 0.3048),
       _ => throw new JsonRpcDispatchException(
         "CIVIL3D.INVALID_INPUT",
         $"Pipe hydraulics needs a drawing in feet or metres; the drawing units are '{database.Insunits}'."),
